@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -59,6 +60,19 @@ type Config struct {
 	// list when an address is unreachable, so a new name or IP needs no new APK. A profile's
 	// telemetry section may override it.
 	DeviceURLs []string `json:"device_urls"`
+	// Telegram alerts to the administrator for events a person raised on a device.
+	Alerts AlertsConfig `json:"alerts"`
+	// Where published APKs are kept; default "apk" next to the database.
+	APKDir string `json:"apk_dir"`
+	// The browser-facing listener that serves invite links.
+	Public PublicConfig `json:"public"`
+}
+
+func (c *Config) apkDir() string {
+	if c.APKDir != "" {
+		return c.APKDir
+	}
+	return filepath.Join(filepath.Dir(c.DB), "apk")
 }
 
 func loadConfig(path string) (*Config, error) {
@@ -107,6 +121,7 @@ func usage() {
   ngmgmt gen-cert -cert tls.crt -key tls.key -ip <public-ip> [-dns name,...]
   ngmgmt pin    -cert tls.crt          print the SPKI pin of a certificate
   ngmgmt token                          print a new random token and its sha256
+  ngmgmt alert-test -config FILE [-text T]   send one message through the configured alerts
 `)
 	os.Exit(2)
 }
@@ -123,6 +138,22 @@ func main() {
 		if err := serve(*cfgPath); err != nil {
 			log.Fatal(err)
 		}
+	case "alert-test":
+		fs := flag.NewFlagSet("alert-test", flag.ExitOnError)
+		cfgPath := fs.String("config", "/etc/ngmgmt/config.json", "config file")
+		text := fs.String("text", "ngmgmt alert test: this is how a device report will arrive.", "message")
+		fs.Parse(os.Args[2:])
+		cfg, err := loadConfig(*cfgPath)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if !cfg.Alerts.enabled() {
+			log.Fatal("alerts are off: set alerts.telegram_bot_token and alerts.telegram_chat_id")
+		}
+		if err := newAlerter(cfg.Alerts, time.UTC).send(context.Background(), *text); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("sent")
 	case "gen-cert":
 		fs := flag.NewFlagSet("gen-cert", flag.ExitOnError)
 		cert := fs.String("cert", "tls.crt", "")
@@ -260,6 +291,34 @@ func serve(cfgPath string) error {
 		defer cancel()
 		hs.Shutdown(sctx)
 	}()
+	ps, err := srv.publicServer()
+	if err != nil {
+		// The device API is the service; invite links failing must not take it down.
+		log.Printf("invite links are OFF: %v", err)
+		ps = nil
+	}
+	if ps != nil {
+		go func() {
+			<-ctx.Done()
+			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			ps.Shutdown(sctx)
+		}()
+		go func() {
+			var err error
+			if ps.TLSConfig != nil {
+				log.Printf("invite links on %s (%s)", cfg.Public.Listen, cfg.Public.BaseURL)
+				err = ps.ListenAndServeTLS("", "")
+			} else {
+				log.Printf("invite links on %s (%s), plain HTTP: no public.cert", cfg.Public.Listen, cfg.Public.BaseURL)
+				err = ps.ListenAndServe()
+			}
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				// The device API is the service; invite links failing must not take it down.
+				log.Printf("invite links: %v", err)
+			}
+		}()
+	}
 	log.Printf("ngmgmt listening on %s (pin %s)", cfg.Listen, spkiPinFromTLS(cert))
 	err = hs.ListenAndServeTLS("", "")
 	if errors.Is(err, http.ErrServerClosed) {

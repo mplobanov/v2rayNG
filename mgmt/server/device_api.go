@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -16,6 +17,8 @@ type enrollReq struct {
 	DeviceID    string          `json:"device_id"`
 	Name        string          `json:"name"`
 	Device      json.RawMessage `json:"device"`
+	// The code of the invite this copy of the app was downloaded with, or was opened with.
+	Invite string `json:"invite"`
 }
 
 func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
@@ -49,28 +52,63 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		info = "{}"
 	}
 	name := strings.TrimSpace(req.Name)
+	var claimed *Invite
+	inviteResult := ""
 	err := s.st.Write(func(tx *sql.Tx) error {
 		var existing string
 		err := tx.QueryRow(`SELECT status FROM devices WHERE id=?`, req.DeviceID).Scan(&existing)
-		if err == sql.ErrNoRows {
+		known := err == nil
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if known && existing == "disabled" {
+			return errf(403, "device disabled")
+		}
+		inv, res, err := s.enrollInvite(tx, strings.TrimSpace(req.Invite), req.DeviceID, known, existing, ip, devicePlatform(info), now)
+		if err != nil {
+			return err
+		}
+		inviteResult = res
+		switch {
+		case inv != nil:
+			// The invite is the administrator's approval, given in advance.
+			// The name was free when the invite was made; a device may have taken it since.
+			status = "approved"
+			if name, err = freeDeviceName(tx, inv.Name, req.DeviceID); err != nil {
+				return err
+			}
+			if known {
+				_, err = tx.Exec(`UPDATE devices SET token_hash=?, last_seen=?, last_ip=?, info=?, status=?, name=?, profile=?, overrides=?, note=? WHERE id=?`,
+					sha256Hex(tok), now, ip, info, status, name, inv.Profile, inv.Overrides, inv.Note, req.DeviceID)
+			} else {
+				_, err = tx.Exec(`INSERT INTO devices(id, token_hash, name, status, profile, overrides, note, enrolled_at, last_seen, last_ip, info)
+					VALUES(?,?,?,?,?,?,?,?,?,?,?)`, req.DeviceID, sha256Hex(tok), name, status, inv.Profile, inv.Overrides, inv.Note, now, now, ip, info)
+			}
+			if err != nil {
+				return err
+			}
+			if err := s.claimInvite(tx, inv, req.DeviceID, now); err != nil {
+				return err
+			}
+			claimed = inv
+		case !known:
 			_, err = tx.Exec(`INSERT INTO devices(id, token_hash, name, status, profile, enrolled_at, last_seen, last_ip, info)
 				VALUES(?,?,?,?,?,?,?,?,?)`, req.DeviceID, sha256Hex(tok), name, status, s.cfg.DefaultProfile, now, now, ip, info)
 			if err != nil {
 				return err
 			}
-		} else if err != nil {
-			return err
-		} else {
+		default:
 			status = existing
-			if status == "disabled" {
-				return errf(403, "device disabled")
-			}
 			if _, err := tx.Exec(`UPDATE devices SET token_hash=?, last_seen=?, last_ip=?, info=? WHERE id=?`,
 				sha256Hex(tok), now, ip, info, req.DeviceID); err != nil {
 				return err
 			}
 		}
-		data, _ := json.Marshal(map[string]any{"ip": ip, "name": name, "status": status})
+		ev := map[string]any{"ip": ip, "name": name, "status": status}
+		if inviteResult != "" {
+			ev["invite"] = inviteResult
+		}
+		data, _ := json.Marshal(ev)
 		_, err = tx.Exec(`INSERT INTO events(device_id, ts, type, data) VALUES(?,?,?,?)`, req.DeviceID, float64(now), "enrolled", string(data))
 		return err
 	})
@@ -79,7 +117,47 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go s.ipc.lookup(ip)
-	writeJSON(w, 200, map[string]any{"device_token": tok, "status": status, "device_id": req.DeviceID})
+	resp := map[string]any{"device_token": tok, "status": status, "device_id": req.DeviceID}
+	if inviteResult != "" {
+		resp["invite"] = inviteResult
+	}
+	switch {
+	case claimed != nil:
+		resp["name"] = name
+		s.watchInvite(req.DeviceID, claimed.Code)
+		detail := phoneLine(info)
+		if inviteResult == "matched" {
+			detail += "\n⚠️ The app came without an invite code and was matched by the address it was downloaded from. Check that this is the right phone."
+		}
+		s.inviteProgress(claimed, []string{"enrolled"}, detail)
+	case inviteResult == "used" || inviteResult == "expired" || inviteResult == "revoked" || inviteResult == "unknown":
+		// The page still tells the person that one step is left; only the administrator can help.
+		if !s.cfg.Alerts.InvitesOff {
+			what := map[string]string{"used": "already used by another phone", "expired": "expired", "revoked": "revoked", "unknown": "not known here"}[inviteResult]
+			s.alerts.tellOnce("invite-refused|"+req.DeviceID+"|"+inviteResult,
+				fmt.Sprintf("⚠️ A phone opened the app with an invite code that is %s, so it waits for approval (%s).\n%s", what, status, phoneLine(info)))
+		}
+	}
+	writeJSON(w, 200, resp)
+}
+
+// phoneLine is a one-line description of a phone from what it reports about itself.
+func phoneLine(info string) string {
+	m, _ := parseObject(info)
+	var parts []string
+	if v := strings.TrimSpace(fmt.Sprint(nonNil(m["manufacturer"]), " ", nonNil(m["model"]))); v != "" {
+		parts = append(parts, v)
+	}
+	if v := strings.TrimSpace(fmt.Sprint(nonNil(m["android_release"]))); v != "" {
+		if devicePlatform(info) == "android" {
+			v = "Android " + v
+		}
+		parts = append(parts, v)
+	}
+	if v := strings.TrimSpace(fmt.Sprint(nonNil(m["app_version"]))); v != "" {
+		parts = append(parts, "app "+v)
+	}
+	return strings.Join(parts, " · ")
 }
 
 type eventIn struct {
@@ -321,6 +399,8 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request, d *Device) {
 	}
 
 	var resp map[string]any
+	var invite *Invite
+	var inviteReached []string
 	err := s.st.Write(func(tx *sql.Tx) error {
 		applied := d.AppliedVersion
 		if req.AppliedVersion != "" {
@@ -377,6 +457,18 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request, d *Device) {
 		if applied != eff.Version {
 			resp["config"] = map[string]any{"version": eff.Version, "doc": eff.Doc}
 		}
+		if code := s.watchedInvite(d.ID); code != "" {
+			var reached []string
+			if applied == eff.Version {
+				reached = append(reached, "applied")
+			}
+			if vpn == 1 {
+				reached = append(reached, "vpn_on")
+			}
+			if invite, inviteReached, err = s.reachStages(tx, code, reached, nowT.Unix()); err != nil {
+				return err
+			}
+		}
 		cmds, err := takeCommands(tx, d.ID, nowT.Unix(), deviceAcks(info))
 		if err != nil {
 			return err
@@ -387,6 +479,17 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request, d *Device) {
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if invite != nil {
+		if invite.stageMap()["vpn_on"] > 0 {
+			s.unwatchInvite(d.ID)
+		}
+		s.inviteProgress(invite, inviteReached, "")
+	}
+	for _, e := range req.Events {
+		if s.alerts.wants(e.Type) {
+			s.alerts.handle(alertEvent{Device: d, Type: e.Type, Ts: validTs(e.Ts, now), Data: e.Data, Net: net, State: merged})
+		}
 	}
 	writeJSON(w, 200, resp)
 }

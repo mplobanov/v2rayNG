@@ -44,6 +44,8 @@ func (s *Server) retention() {
 		{`DELETE FROM measurements WHERE ts<?`, []any{now - int64(r.MeasurementsDays)*day}},
 		{`DELETE FROM commands WHERE created<?`, []any{now - 60*day}},
 		{`DELETE FROM audit WHERE ts<?`, []any{now - 365*day}},
+		// Invites nobody can use any more; the devices they made are not touched.
+		{`DELETE FROM invites WHERE created_at<? AND (device_id<>'' OR revoked_at>0 OR expires_at<?)`, []any{now - 180*day, now}},
 	}
 	for _, st := range steps {
 		res, err := s.st.Exec(st.q, st.args...)

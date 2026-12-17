@@ -193,6 +193,25 @@ func (s *Server) agentParams(tel map[string]any, d *Device) map[string]any {
 	for k, v := range tel {
 		a[k] = v
 	}
+	// A profile announces an app version by its version code alone; what the app needs to
+	// fetch and check the file comes from the published APK. An announcement of a version
+	// that is not on the server is not sent: the app would only fail to download it.
+	if u, ok := a["android_update"].(map[string]any); ok {
+		delete(a, "android_update")
+		if vc, ok := asInt64(u["version_code"]); ok {
+			if info := s.apks.info(vc); info != nil {
+				upd := cloneMap(u)
+				upd["version_code"] = info.VersionCode
+				upd["version_name"] = info.VersionName
+				upd["sha256"] = info.SHA256
+				upd["size"] = info.Size
+				if m, _ := upd["mode"].(string); m == "" {
+					upd["mode"] = "auto"
+				}
+				a["android_update"] = upd
+			}
+		}
+	}
 	if d.LiveUntil > time.Now().Unix() {
 		a["live_until"] = d.LiveUntil
 		a["log_upload_sec"] = 3

@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>{{.T.title}}</title>
+<style nonce="{{.Nonce}}">
+:root {
+  --bg: #f4f1ea; --card: #fffdf8; --ink: #1c1b18; --soft: #5d5a52; --line: #dcd6c8;
+  --go: #17623f; --go-ink: #ffffff; --done: #17623f; --done-bg: #e3f0e6; --warn-bg: #fbeed3; --warn: #6b4a00;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171a; --card: #1e2125; --ink: #f0eee9; --soft: #a9a59b; --line: #33373d;
+    --go: #3fae78; --go-ink: #08130d; --done: #6fd6a0; --done-bg: #17302340; --warn-bg: #3a2f14; --warn: #f1d28a;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 18px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+}
+main { max-width: 34rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+h1 { font-size: 1.7rem; line-height: 1.2; margin: 0 0 .35rem; letter-spacing: -.01em; }
+h2 { font-size: 1.2rem; line-height: 1.3; margin: 0; }
+p { margin: .6rem 0 0; }
+.lead { color: var(--soft); margin-bottom: 1.25rem; }
+.steps { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+.step {
+  counter-increment: step; position: relative; background: var(--card); border: 1px solid var(--line);
+  border-radius: 14px; padding: 1rem 1rem 1.1rem 3.6rem; margin: 0 0 .75rem;
+}
+.step::before {
+  content: counter(step); position: absolute; left: 1rem; top: .95rem; width: 1.9rem; height: 1.9rem;
+  border-radius: 50%; border: 2px solid var(--line); color: var(--soft);
+  font-weight: 700; font-size: 1rem; line-height: 1.65rem; text-align: center;
+}
+.step.now { border-color: var(--go); }
+.step.now::before { border-color: var(--go); color: var(--go); }
+.step.done::before { content: "✓"; background: var(--done-bg); border-color: var(--done); color: var(--done); }
+.step.done .body { display: none; }
+.step .state { display: none; color: var(--done); font-weight: 600; }
+.step.done .state { display: block; }
+.btn {
+  display: block; margin: .9rem 0 0; padding: .95rem 1rem; border-radius: 12px; border: 2px solid var(--go);
+  background: var(--go); color: var(--go-ink); font: inherit; font-weight: 700; text-align: center; text-decoration: none;
+}
+.btn.quiet { background: transparent; color: var(--go); }
+.btn:focus-visible, summary:focus-visible, a:focus-visible { outline: 3px solid var(--go); outline-offset: 3px; }
+.hint { color: var(--soft); font-size: .95rem; }
+details { border-top: 1px solid var(--line); margin-top: .8rem; padding-top: .7rem; }
+details + details { margin-top: .7rem; }
+summary { cursor: pointer; font-weight: 600; }
+details p { color: var(--soft); font-size: .98rem; }
+.banner { border-radius: 14px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
+.banner.ok { background: var(--done-bg); border: 1px solid var(--done); }
+.banner.warn { background: var(--warn-bg); color: var(--warn); }
+.banner h2 { margin-bottom: .2rem; }
+.link { display: block; margin-top: .8rem; padding: .8rem; border: 1px dashed var(--line); border-radius: 10px; background: var(--card); word-break: break-all; font-size: .95rem; }
+.help { color: var(--soft); font-size: .95rem; margin-top: 1.5rem; }
+a { color: var(--go); }
+[hidden] { display: none !important; }
+body.claimed .only-open { display: none; }
+</style>
+</head>
+<body data-view="{{.View}}" data-status="{{.StatusURL}}" data-apk="{{.APKURL}}" data-code="{{.Code}}"{{if .NoApp}} data-noapp="1"{{end}} class="{{if eq .View "progress"}}claimed{{end}}">
+<main>
+<h1>{{.T.title}}</h1>
+
+{{if or (eq .View "install") (eq .View "progress")}}
+  <p class="lead">{{if .Greeting}}{{.Greeting}}{{.T.hello}} {{end}}{{if eq .View "progress"}}{{.T.lead_progress}}{{else}}{{.T.lead}}{{end}}</p>
+
+  <div id="done" class="banner ok"{{if not .Done}} hidden{{end}}>
+    <h2>{{.T.done_title}}</h2>
+    <p>{{.T.done_text}}</p>
+  </div>
+  {{if .NoApp}}<div class="banner warn">{{.T.noapp}}</div>{{end}}
+
+  <ol class="steps" id="steps"{{if .Done}} hidden{{end}}>
+    <li class="step" id="s1">
+      <h2>{{.T.s1_title}}</h2>
+      <p class="state">{{.T.s1_done}}</p>
+      <div class="body">
+        {{if eq .View "install"}}
+        <a class="btn only-open" id="dl" href="{{.APKURL}}">{{.T.s1_btn}}</a>
+        <p class="hint only-open">{{.AppName}} {{.Version}} · {{.SizeMB}} {{.T.mb}}</p>
+        <p class="hint only-open">{{.T.s1_hint}}</p>
+        {{if .Browser.WebView}}<p class="hint only-open">{{.T.webview}} <a href="{{.ChromeURL}}">{{.T.webview_link}}</a></p>{{end}}
+        {{end}}
+      </div>
+    </li>
+    <li class="step" id="s2">
+      <h2>{{.T.s2_title}}</h2>
+      <p class="state">{{.T.s2_done}}</p>
+      <div class="body">
+        <p>{{.T.s2_text}}</p>
+        <details><summary>{{.T.s2_q1}}</summary><p>{{.T.s2_a1}}</p></details>
+        <details{{if .Browser.Samsung}} open{{end}}><summary>{{.T.s2_q2}}</summary><p>{{.T.s2_a2}}</p></details>
+        <details><summary>{{.T.s2_q3}}</summary><p>{{.T.s2_a3}}</p></details>
+        <details><summary>{{.T.s2_q4}}</summary><p>{{.T.s2_a4}}{{if eq .View "install"}} <a href="{{.APKURL}}">{{.T.s2_again}}</a>{{end}}</p></details>
+      </div>
+    </li>
+    <li class="step" id="s3">
+      <h2>{{.T.s3_title}}</h2>
+      <p class="state">{{.T.s3_done}}</p>
+      <div class="body">
+        <p>{{.T.s3_text}}</p>
+        <a class="btn quiet" id="open" href="{{.OpenAppURL}}">{{.T.s3_btn}}</a>
+      </div>
+    </li>
+  </ol>
+{{else if eq .View "wrong_device"}}
+  {{if .Browser.IOS}}
+    <p class="lead">{{.T.ios_text}}</p>
+  {{else}}
+    <p class="lead">{{.T.desktop_text}}</p>
+    <span class="link">{{.PageURL}}</span>
+  {{end}}
+{{else if eq .View "closed"}}
+  <div class="banner warn"><h2>{{.T.closed_title}}</h2><p>{{.T.closed_text}}</p></div>
+{{else if eq .View "unavailable"}}
+  <div class="banner warn"><h2>{{.T.unavailable_title}}</h2><p>{{.T.unavailable_text}}</p></div>
+{{else}}
+  <div class="banner warn"><h2>{{.T.notfound_title}}</h2><p>{{.T.notfound_text}}</p></div>
+{{end}}
+
+<p class="help">{{.T.help}} {{if .Contact}}{{.Contact}}{{else}}{{.T.help_default}}{{end}}</p>
+</main>
+<script nonce="{{.Nonce}}">
+(function () {
+  var d = document.body.dataset;
+  if (d.view !== 'install' && d.view !== 'progress') return;
+  var steps = ['s1', 's2', 's3'];
+  var started = Date.now();
+  var finished = false;
+
+  function show(done) {
+    var now = null;
+    for (var i = 0; i < steps.length; i++) {
+      var el = document.getElementById(steps[i]);
+      el.classList.toggle('done', !!done[i]);
+      el.classList.remove('now');
+      if (!done[i] && !now) now = el;
+    }
+    if (now) now.classList.add('now');
+  }
+
+  function apply(st) {
+    var s = st.stages || {};
+    var claimed = st.state === 'claimed';
+    if (st.state === 'expired' || st.state === 'revoked') { location.reload(); return; }
+    if (claimed) document.body.classList.add('claimed');
+    show([!!s.downloaded || claimed, claimed, !!s.vpn_on]);
+    if (s.vpn_on) {
+      finished = true;
+      document.getElementById('done').hidden = false;
+      document.getElementById('steps').hidden = true;
+    }
+  }
+
+  var timer = null;
+  var busy = false;
+
+  function again() {
+    busy = false;
+    if (finished) return;
+    var age = Date.now() - started;
+    if (age > 3 * 3600 * 1000) return;
+    clearTimeout(timer);
+    timer = setTimeout(poll, age < 15 * 60 * 1000 ? 3000 : 15000);
+  }
+
+  function poll() {
+    if (busy || finished) return;
+    clearTimeout(timer);
+    if (document.hidden) { again(); return; }
+    busy = true;
+    fetch(d.status, { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (st) { apply(st); again(); }, again);
+  }
+
+  show(d.view === 'progress' ? [true, true, false] : [false, false, false]);
+  poll();
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
+
+  // The download starts by itself once per visit; the button stays for a second try.
+  if (d.view === 'install' && !d.noapp) {
+    try {
+      var key = 'dl-' + d.code;
+      if (!sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, '1');
+        setTimeout(function () { location.href = d.apk; }, 1200);
+      }
+    } catch (e) {}
+  }
+})();
+</script>
+</body>
+</html>

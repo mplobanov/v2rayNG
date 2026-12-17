@@ -30,6 +30,18 @@ type Server struct {
 	enrollRL *rateLimiter
 	ipc      *ipCache
 	loc      *time.Location
+	alerts   *alerter
+	apks     *apkStore
+
+	// device id -> code of its invite, while the invite has stages left to reach.
+	inviteMu    sync.Mutex
+	inviteWatch map[string]string
+	publicRL    *rateLimiter
+	badCodeRL   *rateLimiter
+	// APK downloads from invite links in flight, overall and per invite code.
+	apkMu     sync.Mutex
+	apkTotal  int
+	apkByCode map[string]int
 }
 
 func NewServer(cfg *Config, st *Store) *Server {
@@ -37,14 +49,24 @@ func NewServer(cfg *Config, st *Store) *Server {
 	if err != nil {
 		loc = time.UTC
 	}
-	return &Server{
-		cfg:      cfg,
-		st:       st,
-		notify:   newNotifier(),
-		enrollRL: newRateLimiter(10, time.Minute),
-		ipc:      newIPCache(st, cfg.IPInfoURL),
-		loc:      loc,
+	cfg.Public.defaults()
+	s := &Server{
+		cfg:         cfg,
+		st:          st,
+		notify:      newNotifier(),
+		enrollRL:    newRateLimiter(10, time.Minute),
+		ipc:         newIPCache(st, cfg.IPInfoURL),
+		loc:         loc,
+		alerts:      newAlerter(cfg.Alerts, loc),
+		apks:        newAPKStore(cfg.apkDir(), st),
+		inviteWatch: map[string]string{},
+		// One person's page polls its status every few seconds; a NAT can hide several.
+		publicRL:  newRateLimiter(300, time.Minute),
+		badCodeRL: newRateLimiter(10, time.Minute),
+		apkByCode: map[string]int{},
 	}
+	s.loadInviteWatch()
+	return s
 }
 
 type Device struct {
@@ -90,6 +112,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /v1/poll", s.device(s.handlePoll))
 	m.HandleFunc("POST /v1/results", s.device(s.handleResults))
 	m.HandleFunc("POST /v1/ack", s.device(s.handleAck))
+	m.HandleFunc("GET /v1/apk/{version}", s.device(s.handleDeviceAPK))
 
 	// admin API
 	a := func(p string, h http.HandlerFunc) { m.HandleFunc(p, s.admin(h)) }
@@ -125,6 +148,14 @@ func (s *Server) Handler() http.Handler {
 	a("GET /v1/admin/timeline", s.adminTimeline)
 	a("GET /v1/admin/audit", s.adminAudit)
 	a("GET /v1/admin/ipinfo/{ip}", s.adminIPInfo)
+	a("GET /v1/admin/invites", s.adminInvites)
+	a("POST /v1/admin/invites", s.adminInviteCreate)
+	a("GET /v1/admin/invites/{ref}", s.adminInvite)
+	a("DELETE /v1/admin/invites/{ref}", s.adminInviteDelete)
+	a("POST /v1/admin/invites/{ref}/reopen", s.adminInviteReopen)
+	a("GET /v1/admin/apks", s.adminAPKs)
+	a("PUT /v1/admin/apks/{version}", s.adminAPKPut)
+	a("DELETE /v1/admin/apks/{version}", s.adminAPKDelete)
 	return m
 }
 
@@ -323,7 +354,16 @@ func (l *rateLimiter) allow(key string) bool {
 	}
 	l.hits[key] = append(kept, now)
 	if len(l.hits) > 10000 {
-		l.hits = map[string][]time.Time{}
+		// Forget clients that have been quiet for a whole window; start over only if that is
+		// not enough (a flood of addresses), which lets everybody in once.
+		for k, ts := range l.hits {
+			if len(ts) == 0 || now.Sub(ts[len(ts)-1]) >= l.window {
+				delete(l.hits, k)
+			}
+		}
+		if len(l.hits) > 10000 {
+			l.hits = map[string][]time.Time{}
+		}
 	}
 	return true
 }

@@ -88,6 +88,7 @@ func (s *Server) deviceSummary(d *Device) map[string]any {
 		"android":         dig(info, "android_release"),
 		"app_version":     dig(info, "app_version"),
 		"mgmt_url":        dig(info, "mgmt_url"),
+		"app_update":      st["update"],
 		"applied_version": d.AppliedVersion,
 		"note":            d.Note,
 	}
@@ -359,7 +360,7 @@ func (s *Server) adminDeviceStates(w http.ResponseWriter, r *http.Request) {
 var knownCommands = map[string]bool{
 	"sync": true, "upload_logs": true, "restart_vpn": true, "stop_vpn": true, "start_vpn": true,
 	"probe": true, "update_subscriptions": true, "update_geo": true, "select_server": true,
-	"exec": true, "dump_state": true, "reenroll": true,
+	"exec": true, "dump_state": true, "reenroll": true, "update_app": true,
 }
 
 func (s *Server) adminCommandCreate(w http.ResponseWriter, r *http.Request) {

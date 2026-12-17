@@ -85,6 +85,7 @@ reaches any endpoint.
 | `dns_log_cache` | false | also upload the core's DNS cache-hit lines |
 | `probe_dns` | `ya.ru youtube.com` | hosts the background probe resolves with the phone's own resolver (`dns_system`) |
 | `mgmt_urls` | server `device_urls` | addresses of this server, best first; the app tries them in order, then its baked URL, moving on only when no connection could be made (2.3.13-family.5+, device info `mgmt_caps` contains `urls`) |
+| `android_update` | – | `{"version_code": N, "mode": "auto"\|"prompt"\|"off", "unmetered_only": false, "stop_vpn_first": false}`: the published APK that installed Android apps update themselves to (2.3.13-family.6+). The device receives it with `version_name`, `sha256`, `size` added from the APK store; it is left out when that version is not published |
 
 Live mode (`POST .../live`) temporarily sets `log_upload_sec=3`, `sync_sec=60`.
 
@@ -120,6 +121,7 @@ was offline): give a `select_server` a short `ttl_sec` if running it late would 
 | `select_server` | `{"remarks": "...", "subscription": "..."}` | switch server (restarts a running VPN) |
 | `exec` | `{"argv": ["ping","-c","4","1.1.1.1"], "timeout_sec": 20}` | allow-listed: ping, ping6, getprop, ip, cat/ls under /proc |
 | `reenroll` | – | forget the device token and enroll again |
+| `update_app` | – | Android: check the announced version now and install it (ignores the wait for a dark screen and the retry limit); the result names the installed and the target version code |
 
 `probe` args (all optional):
 
@@ -167,7 +169,11 @@ standard} or `cell` {operator, mccmnc, data_network_type, signal_dbm, signal_lev
 `network.cellular_standby` (the mobile network while on Wi-Fi, incl. data_enabled), `power`,
 `mgmt`, `ip`, `ip_info`, `net_label`, and the heavy sections `settings`, `routing`,
 `subscriptions`, `servers`. Android reveals the Wi-Fi name only while the app is open;
-`ssid_source: "cached"` marks the name recorded then for the same network.
+`ssid_source: "cached"` marks the name recorded then for the same network. Android apps with the
+updater also send `update` {`state`: idle, needs_permission, waiting_unmetered, downloading
+(+`percent`), waiting_screen_off, waiting_user, installing, failed (+`error`); `last_error` (what the last try
+of this version failed with, while it waits for the next); `installed`,
+`target`, `can_install`, `silent`}; the device summary shows it as `app_update`.
 
 ## Log levels
 
@@ -199,18 +205,45 @@ deprecation notices → I. Access lines (`accepted … [tun >> proxy]`) stay I.
 | `GET /v1/admin/stats` | aggregates: `by=kind,target,net` (also `device`, `hour`, `day`), same filters; ok_rate, p50/p90 |
 | `GET /v1/admin/dns` | DNS health: per resolver and network n / ok_rate / p50 / p90 / lost races / blocked, phone-resolver probes, top errors and failing domains (`device, since, until, format=text`) |
 | `GET /v1/admin/timeline` | merged state changes, events, measurements, commands and logs ≥ `log_level` (default W, `none` to skip); `format=text` |
+| `GET /v1/admin/invites?state=` | invites, newest first: `state` open, claimed, expired or revoked, `stages`, `url`, device |
+| `POST /v1/admin/invites` | `{"name", "greeting", "profile", "overrides", "note", "platform": "android", "ttl_hours"}` → the invite with its `code` and `url`. 409 when a device or an open invite has that name |
+| `GET /v1/admin/invites/{ref}` | one invite; `ref` is its code or name |
+| `DELETE /v1/admin/invites/{ref}` | revoke an open invite; `?purge=1` deletes the record |
+| `POST /v1/admin/invites/{ref}/reopen` | `{"ttl_hours"}`: a new term for a revoked or expired invite |
+| `GET /v1/admin/apks` | published Android builds: version code and name, size, SHA-256, note |
+| `PUT /v1/admin/apks/{version_code}?version_name=&sha256=&note=` | upload an APK (the body); a wrong `sha256` is refused |
+| `DELETE /v1/admin/apks/{version_code}` | remove a published build |
 | `GET /v1/admin/audit` | config change history |
 | `GET /v1/admin/ipinfo/{ip}` | cached ISP lookup |
 
 Event types: `enrolled`, `config_applied`, `vpn_start`, `vpn_stop`, `vpn_start_failed`,
-`core_reload`, `net_change`, `crash`, `logs_dropped`, `agent_start`.
+`core_reload`, `net_change`, `crash`, `logs_dropped`, `agent_start`, `app_updated` {from, to},
+`app_update_failed` {version, error}. `enrolled` carries `invite` when a code was involved.
 
 ## Device endpoints (Bearer device token)
 
-- `POST /v1/enroll {"enroll_token","device_id","name","device":{...}}` → `{"device_token","status"}`
+- `POST /v1/enroll {"enroll_token","device_id","name","device":{...},"invite"?}` → `{"device_token","status","invite"?}`.
+  With a valid `invite` code the device is approved at once under the invite's name, profile and
+  overrides, and `name` in the answer is the name it got. `invite` in the answer: `claimed`,
+  `matched` (a device the server has never seen sent no code, and the only open invite was
+  downloaded from its address in the last 30 minutes), `used`, `expired`, `revoked`, `unknown`,
+  or `not_needed` (the device was approved already)
+- `GET /v1/apk/{version_code}`: a published APK (`Range` supported)
 - `POST /v1/sync` → `{"status","agent":{...},"config_version","config":{"version","doc"}?,"commands":[...]}`
   body: `{"name","device","applied_version","apply_result","state","events","measurements","results"}`
 - `POST /v1/logs {"lines":[{"ts","pid","lvl","tag","msg"}],"dropped":0,"source":"stream"}` (gzip ok)
 - `GET /v1/poll?wait=240&v=<applied_version>` → returns early with commands / `config_changed`
 - `POST /v1/results {"results":[{"id","ok","result","error","measurements"}]}`
 - `POST /v1/ack {"ids":[13,15]}`: the device started these commands (`sent` → `running`); see "Commands"
+
+## Public endpoints (the invite listener, no token)
+
+Served only on `public.listen`, never on the device/admin listener:
+
+- `GET /i/{code}`: the invite page (`?lang=ru|en`, otherwise from `Accept-Language`). An unknown
+  code is a bare 404, the same as any other path; a closed one says so (410).
+- `GET /i/{code}/app.apk`: the APK the invite's profile announces (or the newest published one)
+  with the code in its APK Signing Block, pair id `0x464d4c59`. 410 once the invite is closed,
+  429 with `Retry-After` when too many downloads run. The `downloaded` stage is set when a
+  response delivered the end of the file.
+- `GET /i/{code}/status` → `{"state","stages":{"opened","downloaded","enrolled","applied","vpn_on"}}` as booleans.

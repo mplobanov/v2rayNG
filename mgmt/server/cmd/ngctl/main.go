@@ -172,6 +172,15 @@ cmd <dev> <type> [ARGS_JSON] [--wait 120] [--ttl 3600]
 probe <dev> [ARGS_JSON] [--wait 180]      shortcut for cmd <dev> probe
 live <dev> [minutes]                      live mode (default 30, 0 = off)
 loglevel <dev> <debug|info|warning|error|none|clear> [minutes]
+invites [--state open|claimed|expired|revoked]
+invite create <name> [--greeting G] [--profile P] [--overrides DOC] [--note T] [--ttl 7d]
+                                          a device prepared in advance + the link to send
+invite show|revoke|reopen|delete <invite> [--ttl 7d]   (<invite>: its name or code)
+apks                                      published app versions
+apk publish <file.apk> [--note T]         upload an APK (version read with aapt2)
+apk announce <version code>|off --profile P | --device D [--mode auto|prompt|off]
+                                          the version installed apps update themselves to
+apk delete <version code>
 commands [<dev>]                          recent commands
 command <id> [--wait 60]
 audit
@@ -426,6 +435,14 @@ func main() {
 			timeout = 11 * time.Minute
 		}
 		printJSON(call(c, "GET", "/v1/admin/commands/"+esc(f.arg(0, "command id"))+q, nil, timeout))
+	case "invites":
+		printJSON(call(c, "GET", "/v1/admin/invites"+query(f, "state"), nil, short))
+	case "invite":
+		inviteCmd(c, f)
+	case "apks":
+		printJSON(call(c, "GET", "/v1/admin/apks", nil, short))
+	case "apk":
+		apkCmd(c, f)
 	case "audit":
 		printJSON(call(c, "GET", "/v1/admin/audit", nil, short))
 	case "help-api":

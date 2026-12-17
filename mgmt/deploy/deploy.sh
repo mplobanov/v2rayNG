@@ -11,7 +11,9 @@ set -euo pipefail
 # NGMGMT_HOST (ssh target), NGMGMT_IP (public IP for the certificate), NGMGMT_SSH_KEY,
 # NGMGMT_NAME (DNS name for the URL that --init writes; the IP when unset),
 # NGMGMT_DEVICE_URLS (space-separated addresses the apps use, best first; written to the server's
-# device_urls on every deploy, so a new name or IP reaches the phones without a new APK)
+# device_urls on every deploy, so a new name or IP reaches the phones without a new APK),
+# NGMGMT_PUBLIC_CERT + NGMGMT_PUBLIC_KEY (on the server: the browser-trusted fullchain and key for
+# invite links; copied to /etc/ngmgmt/public.{crt,key} now and at every renewal; unset: no copy)
 [[ -f "$HOME/.config/ngctl/deploy.env" ]] && source "$HOME/.config/ngctl/deploy.env"
 HOST=${NGMGMT_HOST:?set NGMGMT_HOST, e.g. in ~/.config/ngctl/deploy.env}
 SSH_KEY=${NGMGMT_SSH_KEY:-$HOME/.ssh/id_ed25519}
@@ -19,13 +21,15 @@ PUBLIC_IP=${NGMGMT_IP:?set NGMGMT_IP}
 PORT=${NGMGMT_PORT:-9443}
 URL_HOST=${NGMGMT_NAME:-$PUBLIC_IP}
 DEVICE_URLS=${NGMGMT_DEVICE_URLS:-}
+PUBLIC_CERT=${NGMGMT_PUBLIC_CERT:-}
+PUBLIC_KEY=${NGMGMT_PUBLIC_KEY:-}
 here=$(cd "$(dirname "$0")" && pwd)
 ssh_() { ssh -i "$SSH_KEY" -o ConnectTimeout=15 "$HOST" "$@"; }
 
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 (cd "$here/../server" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$out/ngmgmt" .)
-scp -q -i "$SSH_KEY" "$out/ngmgmt" "$here/ngmgmt.service" "$here/ngmgmt-backup.sh" "$HOST:/tmp/"
+scp -q -i "$SSH_KEY" "$out/ngmgmt" "$here/ngmgmt.service" "$here/ngmgmt-backup.sh" "$here/ngmgmt-public-cert.sh" "$HOST:/tmp/"
 
 if [[ "${1:-}" == "--init" ]]; then
   conf="$HOME/.config/ngctl"
@@ -84,6 +88,31 @@ if c.get("device_urls") != urls:
 PY
 fi
 
+if [[ -n "$PUBLIC_CERT" && -n "$PUBLIC_KEY" ]]; then
+  ssh_ bash -s <<EOF
+set -euo pipefail
+install -m 755 /tmp/ngmgmt-public-cert.sh /usr/local/sbin/ngmgmt-public-cert.sh
+cat > /etc/systemd/system/ngmgmt-public-cert.service <<U
+[Unit]
+Description=copy the renewed certificate for ngmgmt invite links
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ngmgmt-public-cert.sh $PUBLIC_CERT $PUBLIC_KEY
+U
+cat > /etc/systemd/system/ngmgmt-public-cert.path <<U
+[Unit]
+Description=watch the certificate used by ngmgmt invite links
+[Path]
+PathChanged=$PUBLIC_CERT
+[Install]
+WantedBy=multi-user.target
+U
+systemctl daemon-reload
+systemctl enable --now ngmgmt-public-cert.path >/dev/null
+systemctl start ngmgmt-public-cert.service
+EOF
+fi
+
 ssh_ bash -s <<'EOF'
 set -euo pipefail
 install -m 755 /tmp/ngmgmt /opt/ngmgmt/ngmgmt
@@ -106,7 +135,7 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 U
-rm -f /tmp/ngmgmt /tmp/ngmgmt.service /tmp/ngmgmt-backup.sh
+rm -f /tmp/ngmgmt /tmp/ngmgmt.service /tmp/ngmgmt-backup.sh /tmp/ngmgmt-public-cert.sh
 systemctl daemon-reload
 systemctl enable --now ngmgmt-backup.timer >/dev/null
 systemctl enable ngmgmt >/dev/null

@@ -114,6 +114,32 @@ CREATE TABLE IF NOT EXISTS ipinfo (
   ts INTEGER NOT NULL,
   data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS invites (
+  code TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  greeting TEXT NOT NULL DEFAULT '',
+  platform TEXT NOT NULL DEFAULT 'android',
+  profile TEXT NOT NULL DEFAULT 'default',
+  overrides TEXT NOT NULL DEFAULT '{}',
+  note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revoked_at INTEGER NOT NULL DEFAULT 0,
+  device_id TEXT NOT NULL DEFAULT '',
+  claimed_at INTEGER NOT NULL DEFAULT 0,
+  stages TEXT NOT NULL DEFAULT '{}',
+  last_ip TEXT NOT NULL DEFAULT '',
+  last_ua TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS invites_device ON invites(device_id);
+CREATE TABLE IF NOT EXISTS apks (
+  version_code INTEGER PRIMARY KEY,
+  version_name TEXT NOT NULL DEFAULT '',
+  sha256 TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  uploaded_at INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT ''
+);
 `
 
 func OpenStore(path string) (*Store, error) {
