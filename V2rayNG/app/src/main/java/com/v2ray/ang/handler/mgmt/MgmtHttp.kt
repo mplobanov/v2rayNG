@@ -13,6 +13,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.net.Proxy
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -123,6 +125,60 @@ object MgmtHttp {
      */
     fun get(pathAndQuery: String, token: String?, readTimeoutSec: Long = 60, onCall: ((Call) -> Unit)? = null): HttpResult {
         return execute(pathAndQuery, token, readTimeoutSec, onCall) { it.get() }
+    }
+
+    /**
+     * Downloads [path] into [dest], continuing a partial file with a Range request. Returns
+     * null once the whole body is in [dest], otherwise what went wrong; a partial file stays for
+     * the next call. [expectedSize] (0: unknown) spares the request when the file is complete.
+     */
+    fun download(path: String, token: String, dest: File, expectedSize: Long, onProgress: (Long) -> Unit): String? {
+        var have = if (dest.isFile) dest.length() else 0L
+        if (expectedSize > 0 && have >= expectedSize) return null
+        var error = "no management server URL"
+        for (base in MgmtSettings.urlsToTry()) {
+            val reached = Reached()
+            try {
+                val rb = Request.Builder().url(base + path).tag(Reached::class.java, reached)
+                    .header("Authorization", "Bearer $token")
+                    .header("User-Agent", "v2rayNG-family-mgmt")
+                if (have > 0) rb.header("Range", "bytes=$have-")
+                client(120).newCall(rb.build()).execute().use { resp ->
+                    MgmtSettings.recordUrl(base, reached = true)
+                    val body = resp.body
+                    when {
+                        resp.code == 206 && resp.header("Content-Range").orEmpty().startsWith("bytes $have-") -> Unit
+                        resp.code == 200 -> have = 0L
+                        else -> {
+                            // 416, or a range that is not the one asked for: the file on the
+                            // server is not the one the partial download came from. Any other
+                            // answer (401, 403, 5xx) says nothing about the file, which stays.
+                            if (have > 0 && (resp.code == 416 || resp.code == 206)) dest.delete()
+                            return "HTTP ${resp.code}"
+                        }
+                    }
+                    FileOutputStream(dest, have > 0).use { out ->
+                        val buf = ByteArray(1 shl 16)
+                        body.byteStream().use { input ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                have += n
+                                onProgress(have)
+                            }
+                        }
+                    }
+                    return null
+                }
+            } catch (e: Exception) {
+                error = "${e.javaClass.simpleName}: ${e.message}"
+                // Part of the file may have arrived; the next call resumes from there.
+                if (reached.value) return error
+                MgmtSettings.recordUrl(base, reached = false)
+            }
+        }
+        return error
     }
 
     /**

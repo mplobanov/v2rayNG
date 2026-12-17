@@ -41,18 +41,23 @@ object MgmtClient {
     }
 
     /** Enrolls if this install has no device token yet. */
-    fun ensureEnrolled(context: Context): Boolean {
+    fun ensureEnrolled(context: Context, again: Boolean = false): Boolean {
+        // A waiting install may have been replaced by a copy from an invite link: its code
+        // makes this forget the enrollment, so that the code is presented below.
+        MgmtInvite.adoptFromApk(context)
         if (MgmtSettings.deviceToken() != null) return true
         val token = MgmtSettings.enrollToken()
         if (token.isBlank()) {
             saveError("no enrollment token configured")
             return false
         }
+        val invite = MgmtSettings.invite()
         val body = JsonObject().apply {
             addProperty("enroll_token", token)
             addProperty("device_id", MgmtSettings.deviceId())
             addProperty("name", MgmtSettings.deviceName())
             add("device", MgmtTelemetry.deviceInfo(context))
+            if (invite.isNotBlank()) addProperty("invite", invite)
         }
         val res = MgmtHttp.post("/v1/enroll", body, null)
         val devToken = res.body?.get("device_token")?.asString
@@ -63,8 +68,16 @@ object MgmtClient {
         }
         MmkvManager.encodeSettings(MgmtSettings.KEY_DEVICE_TOKEN, devToken)
         MmkvManager.encodeSettings(MgmtSettings.KEY_STATUS, res.body.get("status")?.asString.orEmpty())
+        val inviteResult = res.body.get("invite")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+        MmkvManager.encodeSettings(MgmtSettings.KEY_INVITE_RESULT, inviteResult)
         MmkvManager.removeSettings(MgmtSettings.KEY_STATE_HASHES)
-        LogUtil.i(AppConfig.TAG, "Mgmt: enrolled, status=${res.body.get("status")?.asString}")
+        LogUtil.i(AppConfig.TAG, "Mgmt: enrolled, status=${res.body.get("status")?.asString}, invite=${inviteResult.ifBlank { "none" }}")
+        // The person may have opened an invite link, in another process, while the request was
+        // on its way: that code has not been presented yet.
+        if (!again && MgmtSettings.invite() != invite && MgmtSettings.status() != "approved") {
+            MgmtSettings.forgetEnrollment()
+            return ensureEnrolled(context, again = true)
+        }
         return true
     }
 
@@ -124,6 +137,7 @@ object MgmtClient {
         resp.getAsJsonObject("agent")?.let { MmkvManager.encodeSettings(MgmtSettings.KEY_AGENT_PARAMS, it.toString()) }
         MmkvManager.encodeSettings(MgmtSettings.KEY_LAST_SYNC, System.currentTimeMillis())
         saveError("")
+        MgmtUpdateWorker.enqueueIfPending(context)
 
         var applied = false
         val cfg = resp.get("config")?.takeIf { it.isJsonObject }?.asJsonObject

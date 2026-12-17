@@ -126,6 +126,20 @@ object MgmtCommands {
                     if (env.coreRunning) LauncherManager.restartService(env.context)
                 }
                 "exec" -> exec(args, result)
+                "update_app" -> {
+                    val a = MgmtUpdater.announcement() ?: throw IllegalStateException("no update is announced for this device")
+                    val installed = MgmtUpdater.installedVersionCode(env.context)
+                    result.addProperty("installed", installed)
+                    result.addProperty("target", a.versionCode)
+                    if (a.versionCode <= installed) {
+                        result.addProperty("summary", "already at $installed")
+                    } else {
+                        // Without waiting for the screen to go off; the outcome arrives as state
+                        // section "update" and as an "app_updated" or "app_update_failed" event.
+                        MgmtUpdateWorker.enqueue(env.context, forced = true)
+                        result.addProperty("summary", "update to ${a.versionCode} started")
+                    }
+                }
                 "reenroll" -> {
                     MgmtSettings.forgetEnrollment()
                     env.requestSync(true)

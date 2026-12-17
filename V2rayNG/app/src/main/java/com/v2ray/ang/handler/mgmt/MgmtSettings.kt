@@ -42,6 +42,18 @@ object MgmtSettings {
     const val KEY_URL_FAILURES = "mgmt_url_failures"
     const val KEY_URL_OK = "mgmt_url_ok"
 
+    /** The invite code this install presents when it enrolls, see [MgmtInvite]. */
+    const val KEY_INVITE = "mgmt_invite"
+
+    /** Which installed APK file was last searched for an invite code (path, time, size). */
+    const val KEY_INVITE_APK = "mgmt_invite_apk"
+
+    /** What the server made of that code at the last enrollment ("claimed", "used", …). */
+    const val KEY_INVITE_RESULT = "mgmt_invite_result"
+
+    /** First-run screen: "" not decided yet, "show", "done"; see WelcomeGate. */
+    const val KEY_WELCOME = "mgmt_welcome"
+
     /** How long an address that could not be reached is tried only after the others. */
     private const val URL_FAILED_HOLD_MS = 10 * 60_000L
 
@@ -123,6 +135,10 @@ object MgmtSettings {
         MmkvManager.encodeSettings(KEY_DEVICE_ID, id)
         return id
     }
+
+    fun invite(): String = MmkvManager.decodeSettingsString(KEY_INVITE).orEmpty()
+
+    fun inviteResult(): String = MmkvManager.decodeSettingsString(KEY_INVITE_RESULT).orEmpty()
 
     fun deviceToken(): String? = MmkvManager.decodeSettingsString(KEY_DEVICE_TOKEN)?.takeIf { it.isNotBlank() }
 

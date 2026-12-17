@@ -46,6 +46,10 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- Family build: the app installs its own updates from the management server (MgmtUpdater).
+         The second permission lets Android 12+ do that without a confirmation each time. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <application
         android:name=".AngApplication"
@@ -213,6 +217,26 @@
         <activity
             android:name=".ui.checkupdate.CheckUpdateActivity"
             android:exported="false" />
+        <!-- First run of a managed install; also opened by the invite page's "Open the app"
+             link, familyvpn://invite/<code>. -->
+        <activity
+            android:name=".ui.welcome.WelcomeActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.BROWSABLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data
+                    android:host="invite"
+                    android:scheme="familyvpn" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".ui.update.UpdateActivity"
+            android:exported="false" />
         <activity
             android:name=".ui.backup.BackupActivity"
             android:exported="false" />
@@ -305,6 +329,14 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- Results of the updates MgmtUpdater installs, and the first start after one. -->
+        <receiver
+            android:name=".receiver.MgmtUpdateReceiver"
+            android:exported="false">
+            <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>

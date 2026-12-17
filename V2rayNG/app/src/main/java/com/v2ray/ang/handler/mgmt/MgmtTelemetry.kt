@@ -377,6 +377,7 @@ object MgmtTelemetry {
             addProperty("live", MgmtSettings.isLive())
             addProperty("agent_alive", MgmtSettings.isAgentAlive())
         })
+        st.add("update", MgmtUpdater.stateSection(context))
 
         val previous = JsonUtil.fromJsonSafe(
             MmkvManager.decodeSettingsString(MgmtSettings.KEY_STATE_HASHES).orEmpty(), Map::class.java

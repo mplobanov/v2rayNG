@@ -8,6 +8,7 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SubscriptionUpdater
+import com.v2ray.ang.handler.mgmt.MgmtUpdater
 import com.v2ray.ang.util.LogUtil
 
 class BootReceiver : BroadcastReceiver() {
@@ -43,6 +44,13 @@ class BootReceiver : BroadcastReceiver() {
                 LogUtil.w(AppConfig.TAG, "BootReceiver: Unhandled action: $action")
                 return
             }
+        }
+
+        if (action == Intent.ACTION_MY_PACKAGE_REPLACED && MgmtUpdater.selfUpdateRecent()) {
+            // The management agent replaced the app by itself, often at night: MgmtUpdateReceiver
+            // starts the VPN again if it was on, and it stays off for somebody who had it off.
+            LogUtil.i(AppConfig.TAG, "BootReceiver: the app updated itself, leaving the VPN to the updater")
+            return
         }
 
         if (!MmkvManager.decodeStartOnBoot()) {

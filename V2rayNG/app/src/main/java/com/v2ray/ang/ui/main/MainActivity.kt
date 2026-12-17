@@ -25,6 +25,8 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SubscriptionInfoParser
+import com.v2ray.ang.handler.mgmt.MgmtUpdater
+import com.v2ray.ang.handler.mgmt.MgmtWelcome
 import com.v2ray.ang.ui.AboutActivity
 import com.v2ray.ang.ui.backup.BackupActivity
 import com.v2ray.ang.ui.base.HelperBaseComponentActivity
@@ -47,7 +49,9 @@ import com.v2ray.ang.ui.server.ServerVmessActivity
 import com.v2ray.ang.ui.server.ServerWireguardActivity
 import com.v2ray.ang.ui.settings.SettingsActivity
 import com.v2ray.ang.ui.subscription.SubSettingActivity
+import com.v2ray.ang.ui.update.UpdateActivity
 import com.v2ray.ang.ui.userasset.UserAssetActivity
+import com.v2ray.ang.ui.welcome.WelcomeActivity
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.Dispatchers
@@ -94,9 +98,36 @@ class MainActivity : HelperBaseComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Decided before Initialize starts the first sync, after which a new install no longer
+        // looks new.
+        val welcomeDue = MgmtWelcome.due()
         mainViewModel.onAction(MainAction.Initialize)
 
-        checkAndRequestPermission(PermissionType.POST_NOTIFICATIONS) {}
+        if (!welcomeDue) {
+            checkAndRequestPermission(PermissionType.POST_NOTIFICATIONS) {}
+            if (savedInstanceState == null) showUpdateIfItWaits()
+        } else if (savedInstanceState == null) {
+            // The first-run screen asks for notifications itself, when the VPN is turned on.
+            startActivity(Intent(this, WelcomeActivity::class.java))
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // This activity is single-task: opening the app from its icon brings it forward and
+        // closes the first-run screen above it. A setup that was not finished comes back.
+        if (MgmtWelcome.due()) startActivity(Intent(this, WelcomeActivity::class.java))
+    }
+
+    /**
+     * An app update that waits for the person (the permission, or a tap) is announced by a
+     * notification, which may be turned off; opening the app shows it as well, once a day.
+     */
+    private fun showUpdateIfItWaits() {
+        lifecycleScope.launch {
+            val due = withContext(Dispatchers.IO) { MgmtUpdater.promptDue(applicationContext) }
+            if (due) startActivity(Intent(this@MainActivity, UpdateActivity::class.java))
+        }
     }
 
     @Composable

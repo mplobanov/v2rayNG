@@ -101,6 +101,20 @@ class MgmtSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
 
         /**
+         * A light [enqueueNow] for a screen that waits for the server's answer and calls this
+         * every few seconds: it leaves a sync that is running or waiting alone, and sends only
+         * what changed instead of the whole state.
+         */
+        fun nudge(context: Context) {
+            if (!MgmtSettings.isEnabled()) return
+            val request = OneTimeWorkRequestBuilder<MgmtSyncWorker>()
+                .setConstraints(constraints)
+                .setInputData(workDataOf(KEY_FORCE to false, KEY_PENDING_CHECKS to PENDING_CHECKS))
+                .build()
+            RemoteWorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
+        }
+
+        /**
          * Lets an approval reach a device whose VPN is off without the family member reopening the
          * app: the periodic idle sync alone would leave it waiting up to [schedule]'s interval.
          */
